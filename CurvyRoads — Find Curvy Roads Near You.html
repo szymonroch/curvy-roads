@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>CurvyRoads — Find Curvy Roads Near You</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #f5f5f5;
+    --panel: rgba(255, 255, 255, 0.94);
+    --border: rgba(0,0,0,0.1);
+    --text: #333;
+    --text-muted: #777;
+    --accent: #e8420c;
+    --accent-hover: #ff5722;
+    --green: #4caf50;
+    --orange: #ff9800;
+    --red: #f44336;
+    --btn-bg: rgba(0,0,0,0.05);
+    --btn-hover: rgba(0,0,0,0.1);
+    --radius: 12px;
+    --heading: #111;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  #map {
+    width: 100%;
+    height: 100%;
+    position: absolute;
+    top: 0; left: 0;
+    z-index: 1;
+  }
+
+  /* Light tile layer — desaturate slightly so road colors dominate */
+  .leaflet-tile-pane {
+    filter: saturate(0.3) brightness(1.05);
+  }
+  .leaflet-control-attribution { font-size: 10px !important; opacity: 0.5; }
+  .leaflet-control-zoom a {
+    background: var(--panel) !important;
+    color: var(--text) !important;
+    border-color: var(--border) !important;
+  }
+
+  /* Floating panel */
+  #panel {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 1000;
+    background: var(--panel);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    width: 280px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.12);
+    transition: transform 0.3s ease;
+  }
+
+  #panel.collapsed {
+    transform: translateX(calc(100% + 20px));
+  }
+
+  #toggle-panel {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 1001;
+    background: var(--panel);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    width: 44px;
+    height: 44px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    color: var(--text);
+    font-size: 20px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+  }
+
+  #panel.collapsed ~ #toggle-panel { display: flex; }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+
+  .panel-title {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    color: var(--heading);
+  }
+
+  .panel-title span { color: var(--accent); }
+
+  #close-panel {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 22px;
+    cursor: pointer;
+    padding: 4px;
+    line-height: 1;
+  }
+
+  .btn {
+    width: 100%;
+    padding: 12px 16px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    color: #fff;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:active { transform: scale(0.97); }
+  .btn-primary:disabled {
+    background: rgba(232,66,12,0.35);
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .btn-secondary {
+    background: var(--btn-bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .btn-secondary:hover { background: var(--btn-hover); }
+  .btn-secondary:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .section {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+
+  .section-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+  }
+
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .slider-row input[type="range"] {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 6px;
+    background: rgba(0,0,0,0.1);
+    border-radius: 3px;
+    outline: none;
+  }
+
+  .slider-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    border: 2px solid var(--panel);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+  }
+
+  .slider-row input[type="range"]::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+    border: 2px solid var(--panel);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+  }
+
+  .slider-value {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--accent);
+    min-width: 38px;
+    text-align: right;
+  }
+
+  .stats {
+    display: flex;
+    gap: 12px;
+    margin-top: 10px;
+  }
+
+  .stat-box {
+    flex: 1;
+    background: var(--btn-bg);
+    border-radius: 8px;
+    padding: 10px;
+    text-align: center;
+  }
+
+  .stat-num {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--heading);
+  }
+
+  .stat-label {
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-top: 2px;
+  }
+
+  .export-btns {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .export-btns .btn { flex: 1; font-size: 12px; padding: 10px 8px; }
+
+  /* Loading overlay */
+  #loading {
+    display: none;
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(255,255,255,0.6);
+    z-index: 2000;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 16px;
+  }
+  #loading.active { display: flex; }
+
+  .spinner {
+    width: 48px;
+    height: 48px;
+    border: 4px solid rgba(0,0,0,0.1);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .loading-text {
+    color: var(--heading);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  /* Road popup */
+  .leaflet-popup-content-wrapper {
+    background: var(--panel) !important;
+    color: var(--text) !important;
+    border-radius: 10px !important;
+    border: 1px solid var(--border) !important;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.15) !important;
+  }
+  .leaflet-popup-tip { background: var(--panel) !important; }
+  .leaflet-popup-content { margin: 12px 16px !important; font-size: 13px; line-height: 1.5; }
+
+  .popup-name { font-weight: 700; font-size: 14px; color: var(--heading); }
+  .popup-score { margin-top: 4px; }
+  .popup-score span { font-weight: 700; }
+  .popup-action {
+    margin-top: 8px;
+    font-size: 11px;
+    color: var(--accent);
+    cursor: pointer;
+  }
+
+  /* Toast */
+  #toast {
+    position: absolute;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    z-index: 2000;
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 20px;
+    font-size: 13px;
+    color: var(--text);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.12);
+    transition: transform 0.3s ease;
+    pointer-events: none;
+    max-width: 90vw;
+    text-align: center;
+  }
+  #toast.show { transform: translateX(-50%) translateY(0); }
+
+  /* Legend */
+  .legend {
+    display: flex;
+    gap: 12px;
+    margin-top: 10px;
+    flex-wrap: wrap;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+
+  /* Mobile */
+  @media (max-width: 480px) {
+    #panel {
+      width: calc(100% - 24px);
+      top: auto;
+      bottom: 12px;
+      right: 12px;
+      left: 12px;
+      max-height: 55vh;
+      border-radius: 16px;
+    }
+    #panel.collapsed { transform: translateY(calc(100% + 20px)); }
+    #toggle-panel {
+      top: auto;
+      bottom: 12px;
+      right: 12px;
+    }
+  }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <div class="panel-header">
+    <div class="panel-title">Curvy<span>Roads</span></div>
+    <button id="close-panel" title="Minimize panel">&times;</button>
+  </div>
+
+  <button class="btn btn-primary" id="btn-find" onclick="findCurvyRoads()">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    Find Curvy Roads
+  </button>
+
+  <div class="section">
+    <div class="section-label">Curvature Threshold</div>
+    <div class="slider-row">
+      <input type="range" id="slider" min="1.1" max="3.0" step="0.05" value="1.2" oninput="updateSlider()">
+      <div class="slider-value" id="slider-val">1.20x</div>
+    </div>
+    <div class="legend">
+      <div class="legend-item"><div class="legend-dot" style="background:#4caf50"></div> Moderate</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#ff9800"></div> Curvy</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#f44336"></div> Very curvy</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#d500f9"></div> Extreme</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Results</div>
+    <div class="stats">
+      <div class="stat-box">
+        <div class="stat-num" id="count-found">0</div>
+        <div class="stat-label">Found</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-num" id="count-selected">0</div>
+        <div class="stat-label">Selected</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label">Export Selected</div>
+    <div class="export-btns">
+      <button class="btn btn-secondary" id="btn-gmaps" disabled onclick="exportGoogleMaps()">
+        Google Maps
+      </button>
+      <button class="btn btn-secondary" id="btn-amaps" disabled onclick="exportAppleMaps()">
+        Apple Maps
+      </button>
+    </div>
+    <button class="btn btn-secondary" style="margin-top:8px" id="btn-clear" disabled onclick="clearSelection()">
+      Clear Selection
+    </button>
+  </div>
+</div>
+
+<div id="toggle-panel" onclick="togglePanel()">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+</div>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <div class="loading-text">Searching for curvy roads...</div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ── State ──
+let map;
+let roadLayers = [];      // { layer, data: { id, name, curvature, nodes, selected } }
+let selectedRoads = [];    // references to selected road entries
+const MIN_CURVATURE = 1.1;
+
+// ── Map init ──
+let roadsPane;
+
+function initMap(lat, lng) {
+  map = L.map('map', {
+    center: [lat, lng],
+    zoom: 13,
+    zoomControl: true,
+    attributionControl: true,
+    preferCanvas: false  // use SVG renderer for sharper lines
+  });
+
+  // Create a dedicated pane for road overlays at a high z-index
+  roadsPane = map.createPane('roadsPane');
+  roadsPane.style.zIndex = 650;  // above tiles (200), shadows (400), overlays (400)
+  roadsPane.style.pointerEvents = 'auto';
+
+  // Light tile layer — desaturated via CSS so road overlays pop
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; <a href="https://openstreetmap.org">OSM</a> &copy; <a href="https://carto.com/">CARTO</a>',
+    maxZoom: 20,
+    subdomains: 'abcd'
+  }).addTo(map);
+}
+
+// Try geolocation, fallback to a scenic default (Stelvio Pass area)
+if (navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(
+    pos => initMap(pos.coords.latitude, pos.coords.longitude),
+    () => { initMap(46.53, 10.45); showToast('Location unavailable — showing Stelvio Pass area'); }
+  );
+} else {
+  initMap(46.53, 10.45);
+  showToast('Geolocation not supported — showing Stelvio Pass area');
+}
+
+// ── Haversine ──
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = x => x * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// ── Curvature color ──
+function curvatureColor(c) {
+  if (c >= 2.5) return '#d500f9';
+  if (c >= 1.8) return '#f44336';
+  if (c >= 1.4) return '#ff9800';
+  return '#4caf50';
+}
+
+// ── Area check ──
+function isAreaTooLarge() {
+  const bounds = map.getBounds();
+  const w = haversine(bounds.getSouth(), bounds.getWest(), bounds.getSouth(), bounds.getEast());
+  const h = haversine(bounds.getSouth(), bounds.getWest(), bounds.getNorth(), bounds.getWest());
+  const areaKm2 = (w * h) / 1e6;
+  return areaKm2 > 2500; // ~50km × 50km
+}
+
+// ── Overpass query ──
+async function findCurvyRoads() {
+  if (!map) return;
+
+  if (isAreaTooLarge()) {
+    showToast('Area too large — zoom in for better results (max ~50×50 km)');
+    return;
+  }
+
+  const bounds = map.getBounds();
+  const bbox = `${bounds.getSouth()},${bounds.getWest()},${bounds.getNorth()},${bounds.getEast()}`;
+
+  const query = `
+    [out:json][timeout:30];
+    way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified)$"](${bbox});
+    out body;
+    >;
+    out skel qt;
+  `;
+
+  setLoading(true);
+  document.getElementById('btn-find').disabled = true;
+
+  try {
+    const resp = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'data=' + encodeURIComponent(query)
+    });
+
+    if (!resp.ok) throw new Error(`Overpass API error: ${resp.status}`);
+    const data = await resp.json();
+    processOverpassData(data);
+  } catch (err) {
+    console.error(err);
+    showToast('Failed to fetch road data. Try again or zoom in.');
+  } finally {
+    setLoading(false);
+    document.getElementById('btn-find').disabled = false;
+  }
+}
+
+// ── Process data ──
+function processOverpassData(data) {
+  // Clear previous
+  roadLayers.forEach(r => map.removeLayer(r.layer));
+  roadLayers = [];
+  selectedRoads = [];
+
+  // Build node map
+  const nodes = {};
+  data.elements.forEach(el => {
+    if (el.type === 'node') nodes[el.id] = { lat: el.lat, lon: el.lon };
+  });
+
+  // Process ways
+  const threshold = parseFloat(document.getElementById('slider').value);
+
+  data.elements.forEach(el => {
+    if (el.type !== 'way' || !el.nodes || el.nodes.length < 3) return;
+
+    // Resolve node coords
+    const coords = el.nodes.map(nid => nodes[nid]).filter(Boolean);
+    if (coords.length < 3) return;
+
+    // Calc curvature
+    let totalDist = 0;
+    for (let i = 1; i < coords.length; i++) {
+      totalDist += haversine(coords[i - 1].lat, coords[i - 1].lon, coords[i].lat, coords[i].lon);
+    }
+    const straightDist = haversine(coords[0].lat, coords[0].lon, coords[coords.length - 1].lat, coords[coords.length - 1].lon);
+
+    if (straightDist < 50) return; // skip very short segments
+    const curvature = totalDist / straightDist;
+    if (curvature < MIN_CURVATURE) return; // not curvy at all
+
+    const name = el.tags?.name || el.tags?.ref || 'Unnamed road';
+    const roadData = {
+      id: el.id,
+      name: name,
+      curvature: curvature,
+      nodes: coords,
+      selected: false,
+      highway: el.tags?.highway || ''
+    };
+
+    const latLngs = coords.map(c => [c.lat, c.lon]);
+    const aboveThreshold = curvature >= threshold;
+    const color = curvatureColor(curvature);
+
+    // Draw road — use dedicated pane, bold weight, full opacity
+    const layer = L.polyline(latLngs, {
+      pane: 'roadsPane',
+      color: color,
+      weight: 5,
+      opacity: aboveThreshold ? 1 : 0.15,
+      interactive: true,
+      lineCap: 'round',
+      lineJoin: 'round'
+    }).addTo(map);
+
+    const entry = { layer, data: roadData };
+
+    layer.on('click', function (e) {
+      L.DomEvent.stopPropagation(e);
+      handleRoadClick(entry);
+    });
+
+    layer.on('mouseover', function () {
+      if (!entry.data.selected) {
+        this.setStyle({ weight: 8, opacity: 1 });
+      }
+    });
+
+    layer.on('mouseout', function () {
+      if (!entry.data.selected) {
+        const isAbove = entry.data.curvature >= parseFloat(document.getElementById('slider').value);
+        this.setStyle({ weight: 5, opacity: isAbove ? 1 : 0.15 });
+      }
+    });
+
+    roadLayers.push(entry);
+  });
+
+  // Sort by curvature
+  roadLayers.sort((a, b) => b.data.curvature - a.data.curvature);
+
+  updateCounts();
+  const visibleCount = roadLayers.filter(r => r.data.curvature >= threshold).length;
+
+  if (roadLayers.length === 0) {
+    showToast('No curvy roads found in this area. Try zooming out or moving the map.', 5000);
+  } else {
+    const topRoad = roadLayers[0];
+    showToast(`Found ${roadLayers.length} curvy roads! ${visibleCount} above threshold. Curviest: ${topRoad.data.name} (${topRoad.data.curvature.toFixed(1)}x)`, 5000);
+  }
+}
+
+// ── Road click ──
+function handleRoadClick(entry) {
+  entry.data.selected = !entry.data.selected;
+
+  if (entry.data.selected) {
+    entry.layer.setStyle({ color: '#00e5ff', weight: 7, opacity: 1 });
+    entry.layer.bringToFront();
+    selectedRoads.push(entry);
+  } else {
+    const color = curvatureColor(entry.data.curvature);
+    const threshold = parseFloat(document.getElementById('slider').value);
+    const above = entry.data.curvature >= threshold;
+    entry.layer.setStyle({ color: color, weight: 5, opacity: above ? 1 : 0.15 });
+    selectedRoads = selectedRoads.filter(r => r !== entry);
+  }
+
+  // Show popup
+  const midIdx = Math.floor(entry.data.nodes.length / 2);
+  const midPt = entry.data.nodes[midIdx];
+  const popupContent = `
+    <div class="popup-name">${entry.data.name}</div>
+    <div class="popup-score">Curvature: <span style="color:${curvatureColor(entry.data.curvature)}">${entry.data.curvature.toFixed(2)}x</span></div>
+    <div class="popup-score">Type: ${entry.data.highway}</div>
+    <div style="margin-top:6px;font-size:11px;color:${entry.data.selected ? '#00e5ff' : '#888'}">
+      ${entry.data.selected ? '&#10003; Selected' : 'Click to select'}
+    </div>
+  `;
+  L.popup({ closeButton: true, className: '' })
+    .setLatLng([midPt.lat, midPt.lon])
+    .setContent(popupContent)
+    .openOn(map);
+
+  updateCounts();
+}
+
+// ── Slider update ──
+function updateSlider() {
+  const val = parseFloat(document.getElementById('slider').value);
+  document.getElementById('slider-val').textContent = val.toFixed(2) + 'x';
+
+  roadLayers.forEach(entry => {
+    if (entry.data.selected) {
+      // Selected roads always fully visible
+      entry.layer.setStyle({ opacity: 1 });
+    } else {
+      const above = entry.data.curvature >= val;
+      entry.layer.setStyle({ opacity: above ? 1 : 0.15 });
+    }
+  });
+
+  updateCounts();
+}
+
+// ── Counts ──
+function updateCounts() {
+  const threshold = parseFloat(document.getElementById('slider').value);
+  const found = roadLayers.filter(r => r.data.curvature >= threshold).length;
+  const selected = selectedRoads.length;
+
+  document.getElementById('count-found').textContent = found;
+  document.getElementById('count-selected').textContent = selected;
+  document.getElementById('btn-gmaps').disabled = selected === 0;
+  document.getElementById('btn-amaps').disabled = selected === 0;
+  document.getElementById('btn-clear').disabled = selected === 0;
+}
+
+// ── Export: build waypoints from start+end of each selected road ──
+// For each selected road we include its start AND end point so the
+// navigation route is forced through the entire curvy segment.
+// Roads are ordered via nearest-neighbor so the route makes sense.
+
+function buildRoutePoints() {
+  if (selectedRoads.length === 0) return [];
+
+  // Each road becomes a pair: [startPt, endPt]
+  const roadPairs = selectedRoads.map(r => {
+    const n = r.data.nodes;
+    return {
+      name: r.data.name,
+      start: { lat: n[0].lat, lon: n[0].lon },
+      end:   { lat: n[n.length - 1].lat, lon: n[n.length - 1].lon }
+    };
+  });
+
+  if (roadPairs.length === 1) {
+    const rp = roadPairs[0];
+    return [rp.start, rp.end];
+  }
+
+  // Order roads by nearest-neighbor: use the centroid of each road
+  // to decide sequence, then for each road pick the orientation
+  // (start→end vs end→start) that connects best to the previous road's exit.
+  const remaining = roadPairs.map((rp, i) => ({ ...rp, idx: i }));
+  const first = remaining.shift();
+  const orderedPairs = [first];
+
+  while (remaining.length > 0) {
+    const lastPair = orderedPairs[orderedPairs.length - 1];
+    const lastExit = lastPair._flipped ? lastPair.start : lastPair.end;
+
+    let bestIdx = 0, bestDist = Infinity;
+    remaining.forEach((rp, i) => {
+      const dStart = haversine(lastExit.lat, lastExit.lon, rp.start.lat, rp.start.lon);
+      const dEnd   = haversine(lastExit.lat, lastExit.lon, rp.end.lat, rp.end.lon);
+      const d = Math.min(dStart, dEnd);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    });
+
+    const next = remaining.splice(bestIdx, 1)[0];
+    // Decide orientation: which end is closer to lastExit?
+    const lastExitPt = lastPair._flipped ? lastPair.start : lastPair.end;
+    const dToStart = haversine(lastExitPt.lat, lastExitPt.lon, next.start.lat, next.start.lon);
+    const dToEnd   = haversine(lastExitPt.lat, lastExitPt.lon, next.end.lat, next.end.lon);
+    next._flipped = dToEnd < dToStart; // if end is closer, enter from end
+    orderedPairs.push(next);
+  }
+
+  // Flatten pairs into point sequence
+  const points = [];
+  orderedPairs.forEach(rp => {
+    if (rp._flipped) {
+      points.push(rp.end, rp.start);
+    } else {
+      points.push(rp.start, rp.end);
+    }
+  });
+
+  return points;
+}
+
+function exportGoogleMaps() {
+  const pts = buildRoutePoints();
+  if (pts.length === 0) return;
+
+  // Google Maps: max ~23 waypoints in URL, warn if over
+  if (pts.length > 25) {
+    showToast('Too many waypoints for Google Maps URL — try selecting fewer roads', 4000);
+  }
+
+  // Build directions URL: /origin/wp1/wp2/.../destination
+  let url = 'https://www.google.com/maps/dir';
+  pts.forEach(p => { url += `/${p.lat},${p.lon}`; });
+
+  window.open(url, '_blank');
+  showToast(`Opened route with ${pts.length} waypoints in Google Maps`);
+}
+
+function exportAppleMaps() {
+  const pts = buildRoutePoints();
+  if (pts.length === 0) return;
+
+  // Apple Maps: saddr + daddr + waypoints via the dirflg parameter
+  // Apple Maps supports multiple stops via repeated daddr separated by " to "
+  const origin = `${pts[0].lat},${pts[0].lon}`;
+  const dest = `${pts[pts.length - 1].lat},${pts[pts.length - 1].lon}`;
+
+  let url;
+  if (pts.length <= 2) {
+    url = `https://maps.apple.com/?saddr=${origin}&daddr=${dest}&dirflg=d`;
+  } else {
+    // Chain all intermediate points as part of daddr with "+" separator
+    const allDaddr = pts.slice(1).map(p => `${p.lat},${p.lon}`).join('+to:');
+    url = `https://maps.apple.com/?saddr=${origin}&daddr=${allDaddr}&dirflg=d`;
+  }
+
+  window.open(url, '_blank');
+  showToast(`Opened route with ${pts.length} waypoints in Apple Maps`);
+}
+
+// ── Clear selection ──
+function clearSelection() {
+  const threshold = parseFloat(document.getElementById('slider').value);
+  selectedRoads.forEach(entry => {
+    entry.data.selected = false;
+    const color = curvatureColor(entry.data.curvature);
+    const above = entry.data.curvature >= threshold;
+    entry.layer.setStyle({ color, weight: 5, opacity: above ? 1 : 0.15 });
+  });
+  selectedRoads = [];
+  updateCounts();
+  showToast('Selection cleared');
+}
+
+// ── Panel toggle ──
+function togglePanel() {
+  document.getElementById('panel').classList.remove('collapsed');
+}
+
+document.getElementById('close-panel').addEventListener('click', () => {
+  document.getElementById('panel').classList.add('collapsed');
+});
+
+// ── Loading ──
+function setLoading(on) {
+  document.getElementById('loading').classList.toggle('active', on);
+}
+
+// ── Toast ──
+let toastTimer;
+function showToast(msg, duration) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), duration || 3500);
+}
+</script>
+</body>
+</html>
